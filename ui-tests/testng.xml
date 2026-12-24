@@ -1,0 +1,9 @@
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<suite name="Training Bank UI">
+  <test name="Funds transfer">
+    <classes>
+      <class name="com.trainingbank.ui.tests.LoginTest"/>
+      <class name="com.trainingbank.ui.tests.TransferTest"/>
+    </classes>
+  </test>
+</suite>

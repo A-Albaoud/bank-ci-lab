@@ -1,0 +1,15 @@
+# The test environment: the bank app, plus a Chromium browser that Selenium controls.
+services:
+  bank-app:
+    build: ./app
+    ports:
+      - "8080:8080"
+
+  browser:
+    image: selenium/standalone-chromium:4.55.0
+    shm_size: 2gb
+    ports:
+      - "4444:4444"   # Selenium
+      - "7900:7900"   # Watch the browser live at http://localhost:7900 (password: secret)
+    depends_on:
+      - bank-app

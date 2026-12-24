@@ -1,0 +1,174 @@
+name: Bank CI
+
+on:
+  push:
+    branches: [main]          # every commit to main
+  pull_request:
+    branches: [main]          # so the gate can block a bad change before it is merged
+  schedule:
+    - cron: "17 23 * * *"     # nightly at 23:17 UTC = 02:17 in Riyadh
+  workflow_dispatch:          # adds a "Run workflow" button
+
+permissions:
+  contents: read
+
+env:
+  JAVA_VERSION: "17"
+
+jobs:
+  build:
+    name: 1 Build, mask data, unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Mask test data (Objective 5)
+        run: python3 scripts/mask_data.py
+        env:
+          MASKING_KEY: ${{ secrets.MASKING_KEY }}   # optional; a random key is used if it is not set
+
+      # Failing tests do not stop this step. The quality gate job makes that decision.
+      - name: Build and run unit tests with coverage
+        run: mvn -B package -Dmaven.test.failure.ignore=true
+        working-directory: app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bank-app
+          path: app/target/bank-app.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unit-junit-xml
+          path: app/target/surefire-reports/TEST-*.xml
+      - uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: app/target/site/jacoco
+      - uses: actions/upload-artifact@v7
+        with:
+          name: masking-evidence
+          path: docs/masking-before-after.md
+
+  api-tests:
+    name: 2 API tests (Newman)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v8
+        with:
+          name: bank-app
+          path: app/target
+
+      - name: Start the app
+        run: |
+          docker compose up -d --build bank-app
+          scripts/wait-for.sh http://localhost:8080/api/health
+
+      - name: Run the Postman collection
+        run: >
+          npx --yes newman@6.2.3 run postman/bank-api.postman_collection.json
+          -e postman/local.postman_environment.json
+          -r cli,junit --reporter-junit-export reports/api-results.xml
+          --suppress-exit-code
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: api-junit-xml
+          path: reports/api-results.xml
+      - name: App log
+        if: failure()
+        run: docker compose logs
+
+  ui-tests:
+    name: 3 UI tests (Selenium + Docker Compose)
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v8
+        with:
+          name: bank-app
+          path: app/target
+
+      - name: Start the Docker Compose environment
+        run: |
+          docker compose up -d --build
+          scripts/wait-for.sh http://localhost:8080/api/health
+          scripts/wait-for.sh http://localhost:4444/status
+
+      - name: Run the Selenium/TestNG suite
+        run: >
+          mvn -B test -Dmaven.test.failure.ignore=true
+          -Dbase.url=http://bank-app:8080
+          -Dselenium.url=http://localhost:4444
+        working-directory: ui-tests
+
+      - name: Build the Allure HTML report
+        if: ${{ !cancelled() }}
+        run: npx --yes allure-commandline@2.46.2 generate target/allure-results --single-file --clean -o target/allure-report
+        working-directory: ui-tests
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: allure-html-report
+          path: ui-tests/target/allure-report
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ui-junit-xml
+          path: ui-tests/target/surefire-reports/TEST-*.xml
+      - name: Container logs
+        if: failure()
+        run: docker compose logs
+
+  quality-gate:
+    name: 4 Quality gate
+    needs: [build, api-tests, ui-tests]
+    if: ${{ !cancelled() }}    # runs even if an earlier job broke, so missing results also fail the gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: downloads
+      - name: Pass rate at least 95%, coverage at least 70%
+        run: |
+          mkdir -p reports
+          for suite in unit api ui; do
+            if [ -d "downloads/$suite-junit-xml" ]; then mv "downloads/$suite-junit-xml" "reports/$suite"; fi
+          done
+          if [ -d downloads/coverage-report ]; then mv downloads/coverage-report reports/coverage; fi
+          python3 scripts/quality_gate.py reports
+
+  release:
+    name: 5 Release candidate
+    needs: quality-gate        # skipped whenever the gate fails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bank-app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-candidate
+          path: bank-app.jar

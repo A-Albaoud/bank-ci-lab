@@ -1,0 +1,4 @@
+username,full_name,national_id,mobile,email,iban
+customer1,Sample Person Alpha,1000000019,+966500000117,alpha.person@example.com,SA0000000000000000001101
+customer2,Sample Person Bravo,2000000028,+966500000226,bravo.person@example.com,SA0000000000000000002202
+customer3,Sample Person Charlie,1000000037,+966500000335,charlie.person@example.com,SA0000000000000000003303

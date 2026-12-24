@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training Bank</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; background: #f4f6f8; color: #17212b; }
+  main { max-width: 640px; margin: 40px auto; padding: 0 16px; }
+  section { background: #fff; border: 1px solid #d8dee4; border-radius: 8px; padding: 24px; margin-bottom: 16px; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input, select { width: 100%; box-sizing: border-box; padding: 10px; font: inherit; border: 1px solid #9aa7b4; border-radius: 6px; }
+  button { margin-top: 16px; padding: 10px 20px; font: inherit; border: 0; border-radius: 6px; background: #0b5cad; color: #fff; cursor: pointer; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 4px; border-bottom: 1px solid #e5e9ed; }
+  .ok { color: #11692f; } .error { color: #b3261e; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Training Bank</h1>
+
+  <section id="login-section">
+    <form id="login-form">
+      <label for="username">Username</label><input id="username" autocomplete="off">
+      <label for="pin">PIN</label><input id="pin" type="password" autocomplete="off">
+      <button id="login-button">Log in</button>
+    </form>
+    <p id="login-error" class="error" role="alert"></p>
+  </section>
+
+  <div id="bank-section" hidden>
+    <section>
+      <h2>Welcome, <span id="customer-name"></span></h2>
+      <table>
+        <thead><tr><th>Account</th><th>IBAN</th><th>Balance (SAR)</th></tr></thead>
+        <tbody id="accounts"></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>Transfer funds</h2>
+      <form id="transfer-form" novalidate>
+        <label for="from-account">From</label><select id="from-account"></select>
+        <label for="to-account">To</label>
+        <select id="to-account"><option>ACC-001</option><option>ACC-002</option><option>ACC-003</option></select>
+        <label for="amount">Amount (SAR)</label><input id="amount" inputmode="decimal">
+        <button id="transfer-button">Transfer</button>
+      </form>
+      <p id="transfer-message" role="status"></p>
+    </section>
+  </div>
+</main>
+<script>
+let token = '';
+const $ = id => document.getElementById(id);
+
+async function api(path, body) {
+  const res = await fetch('/api' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: body && JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.message);
+  return data;
+}
+
+async function showAccounts() {
+  const list = await api('/accounts');
+  $('accounts').replaceChildren(...list.map(a => {
+    const row = document.createElement('tr');
+    row.id = 'row-' + a.id;
+    [[a.id, 'id'], [a.maskedIban, 'iban'], [Number(a.balance).toFixed(2), 'balance']].forEach(([text, cls]) => {
+      const td = document.createElement('td'); td.className = cls; td.textContent = text; row.append(td);
+    });
+    return row;
+  }));
+  if (!$('from-account').options.length) list.forEach(a => $('from-account').add(new Option(a.id)));
+}
+
+$('login-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('login-error').textContent = '';
+  try {
+    const data = await api('/login', { username: $('username').value, pin: $('pin').value });
+    token = data.token;
+    $('customer-name').textContent = data.fullName;
+    await showAccounts();
+    $('to-account').value = 'ACC-002';
+    $('login-section').hidden = true;
+    $('bank-section').hidden = false;
+  } catch (err) { $('login-error').textContent = err.message; }
+});
+
+$('transfer-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = $('transfer-message');
+  msg.textContent = ''; msg.className = '';
+  try {
+    const t = await api('/transfers', {
+      fromAccount: $('from-account').value, toAccount: $('to-account').value, amount: $('amount').value
+    });
+    await showAccounts();
+    msg.className = 'ok';
+    msg.textContent = 'Transfer complete. Reference ' + t.reference;
+  } catch (err) { msg.className = 'error'; msg.textContent = err.message; }
+});
+</script>
+</body>
+</html>
