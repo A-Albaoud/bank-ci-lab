@@ -41,7 +41,7 @@ public class TransferService {
             }
 
             // LAB OBJECTIVE 4: change "< 0" to "< -1" on the next line to introduce the deliberate failure.
-            if (from.getBalance().compareTo(amount) < 1) {
+            if (from.getBalance().compareTo(amount) < -1) {
                 throw new BankException(422, "INSUFFICIENT_FUNDS", "Insufficient funds");
             }
 
